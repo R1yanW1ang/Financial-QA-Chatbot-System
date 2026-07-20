@@ -3,22 +3,67 @@ services:
     build: .
     env_file:
       - .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/?directConnection=true
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
     ports:
       - "8000:8000"
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+
+  cdc:
+    build: .
+    command: python -m app.cdc.mongo_change_stream
+    env_file:
+      - .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/?directConnection=true
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+
+  worker:
+    build: .
+    command: python -m app.worker.main
+    env_file:
+      - .env
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     volumes:
       - ./app:/app/app
 
   mongo:
     image: mongo:7
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
       - "27017:27017"
+    healthcheck:
+      test: >
+        mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok }"
+      interval: 5s
+      timeout: 5s
+      retries: 12
     volumes:
       - mongo_data:/data/db
 
   rabbitmq:
     image: rabbitmq:3-management
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
     ports:
       - "5672:5672"
       - "15672:15672"

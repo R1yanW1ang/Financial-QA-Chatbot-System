@@ -1,0 +1,38 @@
+[
+  {
+    "ticker": "AAPL",
+    "company_name": "Apple Inc.",
+    "form_type": "10-K",
+    "accession_number": "0000320193-25-000079",
+    "filing_date": "2025-11-01T00:00:00Z",
+    "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm",
+    "content": "Apple Inc. filed its annual report on Form 10-K. The filing discusses net sales by product category, services revenue growth, supply chain risks, foreign exchange exposure, and capital return activity."
+  },
+  {
+    "ticker": "AAPL",
+    "company_name": "Apple Inc.",
+    "form_type": "10-Q",
+    "accession_number": "0000320193-26-000006",
+    "filing_date": "2026-02-01T00:00:00Z",
+    "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019326000006/aapl-20251227.htm",
+    "content": "Apple Inc. filed its quarterly report on Form 10-Q. The filing includes quarterly revenue trends, segment performance, gross margin commentary, liquidity, and risk factor updates."
+  },
+  {
+    "ticker": "MSFT",
+    "company_name": "Microsoft Corporation",
+    "form_type": "10-K",
+    "accession_number": "0000789019-25-000072",
+    "filing_date": "2025-07-30T00:00:00Z",
+    "url": "https://www.sec.gov/Archives/edgar/data/789019/000078901925000072/msft-20250630.htm",
+    "content": "Microsoft Corporation filed its annual report on Form 10-K. The filing discusses cloud revenue, Azure demand, AI infrastructure investment, operating expenses, cybersecurity risks, and remaining performance obligations."
+  },
+  {
+    "ticker": "MSFT",
+    "company_name": "Microsoft Corporation",
+    "form_type": "10-Q",
+    "accession_number": "0000789019-26-000011",
+    "filing_date": "2026-01-28T00:00:00Z",
+    "url": "https://www.sec.gov/Archives/edgar/data/789019/000078901926000011/msft-20251231.htm",
+    "content": "Microsoft Corporation filed its quarterly report on Form 10-Q. The filing covers cloud segment performance, capital expenditures, operating cash flow, deferred revenue, and management discussion of enterprise demand."
+  }
+]

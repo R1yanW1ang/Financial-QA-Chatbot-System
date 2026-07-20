@@ -1,0 +1,5 @@
+[
+  {"ticker": "AAPL", "name": "Apple Inc.", "aliases": ["Apple", "iPhone maker"]},
+  {"ticker": "MSFT", "name": "Microsoft Corporation", "aliases": ["Microsoft", "Azure"]},
+  {"ticker": "NVDA", "name": "NVIDIA Corporation", "aliases": ["Nvidia", "NVIDIA", "GPU maker"]}
+]

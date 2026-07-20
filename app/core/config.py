@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     mongodb_database: str = "financial_qa"
 
     rabbitmq_url: str = "amqp://guest:guest@localhost:5672/"
+    rabbitmq_document_events_queue: str = "document_events"
     qdrant_url: str = "http://localhost:6333"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
@@ -21,3 +22,4 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
