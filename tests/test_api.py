@@ -5,12 +5,49 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.routes import router
+from app.qa.schemas import AskRequest, AskResponse, Citation, RetrievedChunk
 from app.repositories.in_memory_document_repository import InMemoryDocumentRepository
+
+
+class FakeQAService:
+    async def ask(self, request: AskRequest) -> AskResponse:
+        return AskResponse(
+            answer=f"Answer for: {request.question}",
+            citations=[
+                Citation(
+                    citation_id=1,
+                    document_id="doc-1",
+                    chunk_index=0,
+                    source_type="sec_filing",
+                    company_ticker=request.company_ticker or "AAPL",
+                    title="AAPL 10-K",
+                    url="https://example.com/aapl-10k",
+                    published_at="2026-01-01T00:00:00+00:00",
+                )
+            ],
+            source_types=["sec_filing"],
+            confidence="high",
+            expanded_queries=[request.question],
+            retrieved_chunks=[
+                RetrievedChunk(
+                    document_id="doc-1",
+                    chunk_index=0,
+                    text="Apple filing discusses services revenue growth.",
+                    source_type="sec_filing",
+                    company_ticker=request.company_ticker or "AAPL",
+                    title="AAPL 10-K",
+                    url="https://example.com/aapl-10k",
+                    published_at="2026-01-01T00:00:00+00:00",
+                    score=0.9,
+                )
+            ],
+        )
 
 
 @asynccontextmanager
 async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.document_repository = InMemoryDocumentRepository()
+    app.state.qa_service = FakeQAService()
     yield
 
 
@@ -61,3 +98,15 @@ def test_create_and_filter_mock_documents() -> None:
     assert len(documents) == 1
     assert documents[0]["source_type"] == "news"
     assert documents[0]["company_ticker"] == "AAPL"
+
+
+def test_ask_endpoint_returns_grounded_answer_shape() -> None:
+    with TestClient(create_test_app()) as client:
+        response = client.post("/ask", json={"question": "What drove Apple revenue?", "company_ticker": "AAPL"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["answer"] == "Answer for: What drove Apple revenue?"
+    assert payload["confidence"] == "high"
+    assert payload["citations"][0]["source_type"] == "sec_filing"
+    assert payload["retrieved_chunks"][0]["company_ticker"] == "AAPL"

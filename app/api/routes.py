@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, Query
 
-from app.api.dependencies import get_document_repository
+from app.api.dependencies import get_document_repository, get_qa_service
 from app.models.document import DocumentCreate, DocumentRead, SourceType
+from app.qa.schemas import AskRequest, AskResponse
+from app.qa.service import FinancialQAService
 from app.repositories.document_repository import DocumentRepository
 
 router = APIRouter()
@@ -27,3 +29,11 @@ async def list_documents(
     repository: DocumentRepository = Depends(get_document_repository),
 ) -> list[DocumentRead]:
     return await repository.list(source_type=source_type, company_ticker=company_ticker)
+
+
+@router.post("/ask", response_model=AskResponse)
+async def ask_question(
+    request: AskRequest,
+    qa_service: FinancialQAService = Depends(get_qa_service),
+) -> AskResponse:
+    return await qa_service.ask(request)

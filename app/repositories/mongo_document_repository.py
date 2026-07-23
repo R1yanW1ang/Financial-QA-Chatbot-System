@@ -23,6 +23,18 @@ class MongoDocumentRepository(DocumentRepository):
             raise RuntimeError("Inserted document was not found in MongoDB.")
         return self._to_read_model(stored)
 
+    async def get(self, document_id: str) -> DocumentRead | None:
+        try:
+            from bson import ObjectId
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("The bson package is required for MongoDB ObjectId lookup.") from exc
+
+        if not ObjectId.is_valid(document_id):
+            return None
+
+        stored = await self._collection.find_one({"_id": ObjectId(document_id)})
+        return self._to_read_model(stored) if stored is not None else None
+
     async def list(
         self,
         source_type: SourceType | None = None,

@@ -17,6 +17,9 @@ class InMemoryDocumentRepository(DocumentRepository):
         self._documents.append(stored)
         return stored
 
+    async def get(self, document_id: str) -> DocumentRead | None:
+        return next((document for document in self._documents if document.id == document_id), None)
+
     async def list(
         self,
         source_type: SourceType | None = None,
