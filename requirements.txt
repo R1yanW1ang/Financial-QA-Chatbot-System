@@ -13,3 +13,5 @@ openai>=1.0.0
 llama-cloud>=2.8
 minio==7.2.12
 apscheduler==3.10.4
+sentence-transformers>=3.0.0
+ragas==0.3.5

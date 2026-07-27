@@ -1,4 +1,4 @@
-﻿import json
+import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -13,6 +13,7 @@ from app.models.sec_filing import FilingProcessingStatus, SecFilingRead
 from app.repositories.sec_filing_repository import MongoSecFilingRepository
 from app.storage.minio_store import MinioObjectStore
 from app.processing.chunking import build_chunks
+from app.rag.sparse import SparseTextEncoder
 
 
 class SecFilingProcessingPipeline:
@@ -28,7 +29,8 @@ class SecFilingProcessingPipeline:
         self._object_store = object_store
         self._llamaparse = AsyncLlamaCloud()
         self._openai = AsyncOpenAI()
-        self._qdrant = AsyncQdrantClient(url=settings.qdrant_url)
+        self._qdrant = AsyncQdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
+        self._sparse_encoder = SparseTextEncoder()
 
     async def close(self) -> None:
         await self._qdrant.close()
@@ -131,13 +133,19 @@ class SecFilingProcessingPipeline:
             points = [
                 models.PointStruct(
                     id=self._point_id(filing, chunk),
-                    vector={self._settings.qdrant_vector_name: vector},
+                    vector=self._point_vectors(vector, chunk["text"]),
                     payload=self._payload(filing, chunk),
                 )
                 for chunk, vector in zip(batch, embeddings, strict=True)
             ]
             await self._qdrant.upsert(collection_name=self._settings.qdrant_sec_filings_collection, points=points)
 
+    def _point_vectors(self, dense_vector: list[float], text: str) -> dict[str, Any]:
+        indices, values = self._sparse_encoder.encode(text)
+        return {
+            self._settings.qdrant_vector_name: dense_vector,
+            self._settings.qdrant_sparse_vector_name: models.SparseVector(indices=indices, values=values),
+        }
     async def _embed(self, texts: list[str]) -> list[list[float]]:
         response = await self._openai.embeddings.create(model=self._settings.openai_embedding_model, input=texts)
         return [item.embedding for item in response.data]
@@ -146,6 +154,15 @@ class SecFilingProcessingPipeline:
         collections = await self._qdrant.get_collections()
         existing = {collection.name for collection in collections.collections}
         if self._settings.qdrant_sec_filings_collection in existing:
+            await self._qdrant.update_collection(
+                collection_name=self._settings.qdrant_sec_filings_collection,
+                sparse_vectors_config={
+                    self._settings.qdrant_sparse_vector_name: models.SparseVectorParams(
+                        index=models.SparseIndexParams(on_disk=True),
+                        modifier=models.Modifier.IDF,
+                    )
+                },
+            )
             return
         await self._qdrant.create_collection(
             collection_name=self._settings.qdrant_sec_filings_collection,
@@ -153,6 +170,12 @@ class SecFilingProcessingPipeline:
                 self._settings.qdrant_vector_name: models.VectorParams(
                     size=self._settings.embedding_dimension,
                     distance=models.Distance.COSINE,
+                )
+            },
+            sparse_vectors_config={
+                self._settings.qdrant_sparse_vector_name: models.SparseVectorParams(
+                    index=models.SparseIndexParams(on_disk=True),
+                    modifier=models.Modifier.IDF,
                 )
             },
         )
@@ -202,5 +225,6 @@ class SecFilingProcessingPipeline:
         if "note" in normalized:
             return "note"
         return "other"
+
 
 

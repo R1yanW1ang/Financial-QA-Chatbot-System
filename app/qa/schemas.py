@@ -16,23 +16,12 @@ class RetrievedChunk(BaseModel):
     url: str | None = None
     published_at: str
     score: float
-
-
-class Citation(BaseModel):
-    citation_id: int
-    document_id: str
-    chunk_index: int
-    source_type: str
-    company_ticker: str
-    title: str
-    url: str | None = None
-    published_at: str
+    accession_number: str | None = None
+    filing_period: str | None = None
+    section: str | None = None
+    pages: list[int] | None = None
+    chunk_type: str | None = None
 
 
 class AskResponse(BaseModel):
     answer: str
-    citations: list[Citation]
-    source_types: list[str]
-    confidence: str
-    expanded_queries: list[str]
-    retrieved_chunks: list[RetrievedChunk]

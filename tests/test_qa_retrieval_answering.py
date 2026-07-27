@@ -7,24 +7,57 @@ from app.qa.service import FinancialQAService
 from app.rag.answering import GroundedAnswerGenerator
 from app.rag.embeddings import HashEmbeddingModel
 from app.rag.query_expansion import QueryExpander
-from app.rag.reranking import KeywordReranker
+from app.rag.reranking import CrossEncoderReranker
 from app.rag.retrieval import VectorRetriever
+from app.rag.self_query import RetrievalFilters, SelfQueryExtractor
 
 
 class FakeVectorStore:
-    def __init__(self, chunks: list[RetrievedChunk]) -> None:
-        self.chunks = chunks
-        self.calls = []
+    def __init__(self, dense_lists: list[list[RetrievedChunk]], sparse_list: list[RetrievedChunk] | None = None) -> None:
+        self.dense_lists = dense_lists
+        self.sparse_list = sparse_list or []
+        self.dense_calls = []
+        self.sparse_calls = []
 
-    async def search_chunks(
+    async def upsert_chunks(self, chunks, vectors) -> None:
+        return None
+
+    async def search_dense(
         self,
         query_vector: list[float],
         limit: int,
-        company_ticker: str | None = None,
+        filters: RetrievalFilters | None = None,
     ) -> list[RetrievedChunk]:
-        self.calls.append({"limit": limit, "company_ticker": company_ticker, "dimension": len(query_vector)})
-        filtered = [chunk for chunk in self.chunks if company_ticker is None or chunk.company_ticker == company_ticker]
-        return filtered[:limit]
+        self.dense_calls.append({"limit": limit, "filters": filters, "dimension": len(query_vector)})
+        index = min(len(self.dense_calls) - 1, len(self.dense_lists) - 1)
+        return self._filtered(self.dense_lists[index], filters)[:limit]
+
+    async def search_sparse(
+        self,
+        query_text: str,
+        limit: int,
+        filters: RetrievalFilters | None = None,
+    ) -> list[RetrievedChunk]:
+        self.sparse_calls.append({"limit": limit, "filters": filters, "query_text": query_text})
+        return self._filtered(self.sparse_list, filters)[:limit]
+
+    def _filtered(self, chunks: list[RetrievedChunk], filters: RetrievalFilters | None) -> list[RetrievedChunk]:
+        if filters is None or filters.company_ticker is None:
+            return chunks
+        return [chunk for chunk in chunks if chunk.company_ticker == filters.company_ticker]
+
+
+class FakeSelfQueryExtractor(SelfQueryExtractor):
+    def __init__(self, filters: RetrievalFilters | None = None) -> None:
+        self.filters = filters or RetrievalFilters()
+
+    async def extract(self, question: str) -> RetrievalFilters:
+        return self.filters
+
+
+class FakeQueryExpander(QueryExpander):
+    async def expand(self, question: str) -> list[str]:
+        return [question, f"{question} revenue", f"{question} financial statement"]
 
 
 def chunk(
@@ -45,37 +78,49 @@ def chunk(
         url=f"https://example.com/{document_id}",
         published_at=datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat(),
         score=score,
+        accession_number="0000320193-26-000013",
+        filing_period="2026-Q1",
+        section="Revenue",
+        pages=[9],
+        chunk_type="table",
     )
 
 
-def test_query_expander_adds_ticker_and_financial_terms() -> None:
-    expanded = QueryExpander().expand("What drove revenue growth?", "aapl")
+@pytest.mark.asyncio
+async def test_query_expander_without_model_returns_normalized_question() -> None:
+    expanded = await QueryExpander(model=None).expand("What drove   revenue growth?")
 
-    assert expanded[0] == "What drove revenue growth?"
-    assert "What drove revenue growth? AAPL" in expanded
-    assert any("financial filing" in query for query in expanded)
+    assert expanded == ["What drove revenue growth?"]
 
 
 @pytest.mark.asyncio
-async def test_vector_retriever_expands_searches_and_deduplicates_chunks() -> None:
-    duplicate = chunk("doc-1", "news", "Apple services revenue grew.", 0.8)
-    vector_store = FakeVectorStore([duplicate, duplicate, chunk("doc-2", "sec_filing", "Apple filing risk factors.", 0.7)])
-    retriever = VectorRetriever(vector_store, HashEmbeddingModel(dimension=8), candidate_limit=6)
+async def test_vector_retriever_fuses_dense_and_sparse_results_with_rrf() -> None:
+    shared = chunk("doc-1", "sec_filing", "Apple total net sales were $111,184 million.", 0.8)
+    sparse_only = chunk("doc-2", "sec_filing", "Total net sales by product category.", 0.7)
+    vector_store = FakeVectorStore(
+        dense_lists=[[shared], [shared], []],
+        sparse_list=[sparse_only, shared],
+    )
+    retriever = VectorRetriever(vector_store, HashEmbeddingModel(dimension=8), candidate_limit=6, rrf_k=60)
 
-    results = await retriever.retrieve(["Apple revenue", "AAPL revenue"], company_ticker="AAPL")
+    results = await retriever.retrieve(
+        question="Apple total net sales March 28 2026",
+        expanded_queries=["q1", "q2", "q3"],
+        filters=RetrievalFilters(company_ticker="AAPL"),
+    )
 
-    assert len(vector_store.calls) == 2
-    assert all(call["company_ticker"] == "AAPL" for call in vector_store.calls)
-    assert len(results) == 2
+    assert len(vector_store.dense_calls) == 3
+    assert len(vector_store.sparse_calls) == 1
     assert {(result.document_id, result.chunk_index) for result in results} == {("doc-1", 0), ("doc-2", 0)}
+    assert results[0].document_id == "doc-1"
 
 
-def test_reranker_prioritizes_relevance_and_sec_sources() -> None:
-    reranked = KeywordReranker().rerank(
+def test_cross_encoder_reranker_without_model_keeps_rrf_order() -> None:
+    reranked = CrossEncoderReranker(model_name=None).rerank(
         "Apple revenue risk",
         [
-            chunk("news-1", "news", "Apple revenue grew after product demand improved.", 0.7),
-            chunk("sec-1", "sec_filing", "Apple revenue and risk factors are discussed in the filing.", 0.68),
+            chunk("sec-1", "sec_filing", "Apple revenue and risk factors are discussed.", 0.3),
+            chunk("news-1", "news", "Apple services revenue improved.", 0.1),
         ],
         limit=1,
     )
@@ -83,9 +128,10 @@ def test_reranker_prioritizes_relevance_and_sec_sources() -> None:
     assert reranked[0].document_id == "sec-1"
 
 
-def test_grounded_answer_generator_prioritizes_sec_and_marks_news_low_confidence() -> None:
+@pytest.mark.asyncio
+async def test_grounded_answer_generator_prioritizes_sec_and_marks_news_low_confidence() -> None:
     answerer = GroundedAnswerGenerator()
-    sec_response = answerer.generate(
+    sec_response = await answerer.generate(
         "What drove Apple revenue?",
         [
             chunk("news-1", "news", "News said Apple services revenue improved.", 0.8),
@@ -93,31 +139,27 @@ def test_grounded_answer_generator_prioritizes_sec_and_marks_news_low_confidence
         ],
         ["What drove Apple revenue?"],
     )
-    news_response = answerer.generate(
+    news_response = await answerer.generate(
         "What drove Apple revenue?",
         [chunk("news-1", "news", "News said Apple services revenue improved.", 0.8)],
         ["What drove Apple revenue?"],
     )
 
-    assert sec_response.confidence == "high"
-    assert sec_response.citations[0].source_type == "sec_filing"
-    assert news_response.confidence == "low_news_only"
+    assert "SEC filings" in sec_response.answer
     assert "lower confidence" in news_response.answer
 
 
 @pytest.mark.asyncio
-async def test_financial_qa_service_returns_top_chunks_and_citations() -> None:
+async def test_financial_qa_service_uses_self_query_filters_and_optional_api_ticker() -> None:
+    vector_store = FakeVectorStore(
+        dense_lists=[[chunk("doc-1", "sec_filing", "Apple services revenue improved.", 0.8)]],
+        sparse_list=[],
+    )
     service = FinancialQAService(
-        query_expander=QueryExpander(),
-        retriever=VectorRetriever(
-            FakeVectorStore([
-                chunk("doc-1", "news", "Apple services revenue improved.", 0.8),
-                chunk("doc-2", "sec_filing", "Apple filing discusses services revenue growth.", 0.75),
-            ]),
-            HashEmbeddingModel(dimension=8),
-            candidate_limit=10,
-        ),
-        reranker=KeywordReranker(),
+        self_query_extractor=FakeSelfQueryExtractor(RetrievalFilters(company_ticker="MSFT")),
+        query_expander=FakeQueryExpander(),
+        retriever=VectorRetriever(vector_store, HashEmbeddingModel(dimension=8), candidate_limit=10),
+        reranker=CrossEncoderReranker(model_name=None),
         answer_generator=GroundedAnswerGenerator(),
         rerank_top_k=5,
     )
@@ -125,23 +167,19 @@ async def test_financial_qa_service_returns_top_chunks_and_citations() -> None:
     response = await service.ask(AskRequest(question="What drove Apple revenue?", company_ticker="AAPL"))
 
     assert response.answer
-    assert response.citations
-    assert response.retrieved_chunks
-    assert response.source_types == ["news", "sec_filing"]
-    assert response.confidence == "high"
+    assert vector_store.dense_calls[0]["filters"].company_ticker == "AAPL"
 
 
 @pytest.mark.asyncio
 async def test_financial_qa_service_refuses_without_evidence() -> None:
     service = FinancialQAService(
-        query_expander=QueryExpander(),
-        retriever=VectorRetriever(FakeVectorStore([]), HashEmbeddingModel(dimension=8), candidate_limit=10),
-        reranker=KeywordReranker(),
+        self_query_extractor=FakeSelfQueryExtractor(),
+        query_expander=FakeQueryExpander(),
+        retriever=VectorRetriever(FakeVectorStore([[]]), HashEmbeddingModel(dimension=8), candidate_limit=10),
+        reranker=CrossEncoderReranker(model_name=None),
         answer_generator=GroundedAnswerGenerator(),
     )
 
     response = await service.ask(AskRequest(question="What drove Apple revenue?"))
 
-    assert response.confidence == "insufficient_evidence"
-    assert response.citations == []
     assert "do not have enough retrieved evidence" in response.answer

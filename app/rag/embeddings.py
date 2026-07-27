@@ -38,3 +38,25 @@ class HashEmbeddingModel:
         if norm == 0:
             return vector
         return [value / norm for value in vector]
+
+
+class OpenAIEmbeddingModel:
+    def __init__(self, model: str = "text-embedding-3-small", dimension: int = 1536) -> None:
+        self._model = model
+        self._dimension = dimension
+        try:
+            from openai import AsyncOpenAI
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("The openai package is required for OpenAI embeddings.") from exc
+        self._client = AsyncOpenAI()
+
+    @property
+    def dimension(self) -> int:
+        return self._dimension
+
+    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        response = await self._client.embeddings.create(model=self._model, input=texts)
+        vectors = [item.embedding for item in response.data]
+        if len(vectors) != len(texts):
+            raise RuntimeError(f"Embedding count mismatch: got {len(vectors)} for {len(texts)} texts.")
+        return vectors

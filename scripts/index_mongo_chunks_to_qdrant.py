@@ -1,4 +1,4 @@
-﻿import argparse
+import argparse
 import asyncio
 import os
 import uuid
@@ -10,11 +10,14 @@ from openai import AsyncOpenAI
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.http import models
 
+from app.rag.sparse import SparseTextEncoder
+
 
 DEFAULT_COLLECTION = "sec_filings"
 DEFAULT_VECTOR_NAME = "text-embedding-3-small"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_EMBEDDING_DIMENSION = 1536
+DEFAULT_SPARSE_VECTOR_NAME = "BM25"
 
 
 def chunk_filter(args: argparse.Namespace) -> dict[str, Any]:
@@ -97,6 +100,7 @@ async def ensure_qdrant_collection(
     vector_name: str,
     vector_size: int,
     create_if_missing: bool,
+    sparse_vector_name: str,
 ) -> None:
     collections = await client.get_collections()
     existing = {collection.name for collection in collections.collections}
@@ -113,6 +117,12 @@ async def ensure_qdrant_collection(
         vectors_config={
             vector_name: models.VectorParams(size=vector_size, distance=models.Distance.COSINE),
         },
+        sparse_vectors_config={
+            sparse_vector_name: models.SparseVectorParams(
+                index=models.SparseIndexParams(on_disk=True),
+                modifier=models.Modifier.IDF,
+            )
+        },
     )
 
 
@@ -127,6 +137,8 @@ async def index_chunks(args: argparse.Namespace) -> None:
     embedding_model = os.getenv("OPENAI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
     vector_name = os.getenv("QDRANT_VECTOR_NAME", DEFAULT_VECTOR_NAME)
     vector_size = int(os.getenv("EMBEDDING_DIMENSION", str(DEFAULT_EMBEDDING_DIMENSION)))
+    sparse_vector_name = os.getenv("QDRANT_SPARSE_VECTOR_NAME", DEFAULT_SPARSE_VECTOR_NAME)
+    sparse_encoder = SparseTextEncoder()
 
     if not mongodb_uri:
         raise RuntimeError("MONGODB_URI is not set in .env.")
@@ -134,7 +146,7 @@ async def index_chunks(args: argparse.Namespace) -> None:
         raise RuntimeError("OPENAI_API_KEY is not set in .env.")
 
     mongo_client = AsyncIOMotorClient(mongodb_uri)
-    qdrant_client = AsyncQdrantClient(url=qdrant_url)
+    qdrant_client = AsyncQdrantClient(url=qdrant_url, api_key=os.getenv("QDRANT_API_KEY"))
     openai_client = AsyncOpenAI(api_key=openai_api_key)
 
     try:
@@ -151,6 +163,7 @@ async def index_chunks(args: argparse.Namespace) -> None:
             vector_name=vector_name,
             vector_size=vector_size,
             create_if_missing=args.create_if_missing,
+            sparse_vector_name=sparse_vector_name,
         )
 
         inserted = 0
@@ -159,14 +172,19 @@ async def index_chunks(args: argparse.Namespace) -> None:
             texts = [str(chunk.get("text", "")) for chunk in batch]
             vectors = await embed_texts(client=openai_client, model=embedding_model, texts=texts)
 
-            points = [
-                models.PointStruct(
-                    id=qdrant_point_id(chunk),
-                    vector={vector_name: vector},
-                    payload=qdrant_payload(chunk),
+            points = []
+            for chunk, vector in zip(batch, vectors, strict=True):
+                indices, values = sparse_encoder.encode(str(chunk.get("text", "")))
+                points.append(
+                    models.PointStruct(
+                        id=qdrant_point_id(chunk),
+                        vector={
+                            vector_name: vector,
+                            sparse_vector_name: models.SparseVector(indices=indices, values=values),
+                        },
+                        payload=qdrant_payload(chunk),
+                    )
                 )
-                for chunk, vector in zip(batch, vectors, strict=True)
-            ]
             await qdrant_client.upsert(collection_name=qdrant_collection, points=points)
             inserted += len(points)
             print(f"upserted_batch={len(points)} total={inserted}/{len(chunks)}")
@@ -176,6 +194,7 @@ async def index_chunks(args: argparse.Namespace) -> None:
         print(f"qdrant_url={qdrant_url}")
         print(f"qdrant_collection={qdrant_collection}")
         print(f"vector_name={vector_name}")
+        print(f"sparse_vector_name={sparse_vector_name}")
         print(f"embedding_model={embedding_model}")
         print(f"upserted={inserted}")
     finally:
@@ -200,5 +219,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 

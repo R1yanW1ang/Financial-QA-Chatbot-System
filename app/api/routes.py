@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import PlainTextResponse
 
 from app.api.dependencies import get_document_repository, get_qa_service
 from app.models.document import DocumentCreate, DocumentRead, SourceType
-from app.qa.schemas import AskRequest, AskResponse
+from app.qa.schemas import AskRequest
 from app.qa.service import FinancialQAService
 from app.repositories.document_repository import DocumentRepository
 
@@ -31,9 +32,10 @@ async def list_documents(
     return await repository.list(source_type=source_type, company_ticker=company_ticker)
 
 
-@router.post("/ask", response_model=AskResponse)
+@router.post("/ask", response_class=PlainTextResponse)
 async def ask_question(
     request: AskRequest,
     qa_service: FinancialQAService = Depends(get_qa_service),
-) -> AskResponse:
-    return await qa_service.ask(request)
+) -> str:
+    response = await qa_service.ask(request)
+    return response.answer
